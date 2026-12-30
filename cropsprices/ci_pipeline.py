@@ -23,14 +23,11 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 from cropsprices.apiquery import PagedAPIQuery
 from cropsprices.arrow_db import (
-    build_manifest,
-    compute_archive_version,
-    load_all_arrow,
     normalize_dataframe,
     pivot_min_max,
-    write_current_year_files,
-    write_manifest,
+    update_database,
 )
+from cropsprices.download_manager import is_produce_bulletin
 from cropsprices.models import Resource
 from cropsprices.parsers import parse_excel
 from cropsprices.product_normalize import normalize_product
@@ -43,10 +40,6 @@ API_URL = (
     "zintegrowany-system-rolniczej-informacji-rynkowej-"
     "biuletyny-informacyjne-rynek-owocow-i-warzyw-swieych/resources"
 )
-VALID_PREFIXES = [
-    "ceny hurtowe i targowiskowe",
-    "Rynek owoców i warzyw",
-]
 PUBLIC_DATA_DIR = Path("public/data")
 MARKER_PATH = Path("data/.last-bulletin-id")
 OVERRIDES_DIR = Path("data/overrides")
@@ -129,7 +122,7 @@ def fetch_latest_bulletins() -> list[dict]:
     files = _fetch_report_files()
     bulletins = [
         _bulletin_from_file(f) for f in files
-        if f.get("filename", "").lower().endswith(".xlsx")
+        if is_produce_bulletin(f.get("filename", ""))
     ]
     bulletins.sort(key=lambda b: int(b["id"]), reverse=True)
     return bulletins
@@ -178,18 +171,6 @@ def parse_xlsx_file(filepath: Path) -> pd.DataFrame | None:
     combined = pivot_min_max(combined)
     combined["Date"] = pd.to_datetime(combined["Date"])
     return combined
-
-
-def detect_current_year(output_dir: Path) -> int:
-    """Find the current year directory (not archive-*)."""
-    import re
-    for d in output_dir.iterdir():
-        if d.is_dir() and not re.match(r"archive-\d{4}$", d.name):
-            try:
-                return int(d.name)
-            except ValueError:
-                continue
-    return datetime.now().year
 
 
 def main() -> None:
@@ -266,64 +247,11 @@ def main() -> None:
             logger.error("No data parsed from new files")
             sys.exit(1)
 
-        # 5. Load existing current-year Arrow data
-        current_year = detect_current_year(PUBLIC_DATA_DIR)
-        year_dir = PUBLIC_DATA_DIR / str(current_year)
-        existing_frames = []
-        if year_dir.exists():
-            for arrow_file in sorted(year_dir.glob("*.arrow")):
-                import pyarrow.ipc as ipc
-                table = ipc.open_file(arrow_file).read_all()
-                df = table.to_pandas()
-                # Ensure required columns
-                if "unit" not in df.columns:
-                    df["unit"] = ""
-                if "category" not in df.columns:
-                    df["category"] = ""
-                df = df.rename(columns={"date": "Date", "product": "Product",
-                                         "place": "Place", "origin": "Origin",
-                                         "unit": "Unit"})
-                df["Date"] = pd.to_datetime(df["Date"])
-                existing_frames.append(df)
+        # 5. Merge into the Arrow database (rolls over to a new year if needed)
+        new_df = pd.concat(new_dfs, ignore_index=True)
+        current_year = update_database(new_df, PUBLIC_DATA_DIR)
 
-        if existing_frames:
-            existing_df = pd.concat(existing_frames, ignore_index=True)
-            existing_df = normalize_dataframe(existing_df)
-            logger.info(f"Loaded {len(existing_df)} existing rows for {current_year}")
-        else:
-            existing_df = pd.DataFrame()
-            logger.info(f"No existing data for {current_year}")
-
-        # 6. Merge and deduplicate
-        combined = pd.concat([existing_df] + new_dfs, ignore_index=True)
-        dedup_cols = ["Date", "Product", "Place", "Origin"]
-        before = len(combined)
-        combined = combined.drop_duplicates(subset=dedup_cols, keep="last")
-        logger.info(f"Merged: {before} → {len(combined)} rows (deduplicated)")
-
-        # 7. Write updated current-year Arrow files
-        combined["year"] = combined["Date"].dt.year
-        write_current_year_files(combined, PUBLIC_DATA_DIR, current_year)
-
-        # 8. Rebuild manifest from all data
-        all_df = load_all_arrow(PUBLIC_DATA_DIR)
-        all_df = normalize_dataframe(all_df)
-        all_df["year"] = pd.to_datetime(all_df["Date"]).dt.year
-        all_df["Date"] = pd.to_datetime(all_df["Date"])
-
-        archive_year = current_year - 1
-        archive_version = compute_archive_version(PUBLIC_DATA_DIR, archive_year)
-        manifest = build_manifest(
-            all_df,
-            archive_files=[],
-            current_files=[],
-            current_year=current_year,
-            archive_year=archive_year,
-            archive_version=archive_version,
-        )
-        write_manifest(manifest, PUBLIC_DATA_DIR)
-
-    # 9. Update marker
+    # 6. Update marker
     write_marker(latest_id, latest_title, latest_modified)
     logger.info(f"Done: merged {len(new_dfs)} datasets for {current_year}")
 

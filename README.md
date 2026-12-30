@@ -78,8 +78,7 @@ cropsprices/                    # Python ETL package
 │   ├── bulk_process_resources.py  # Parse all XLSX to CSV
 │   ├── process_resources.py    # Parse only new XLSX
 │   ├── build_arrow_db.py       # Full Arrow rebuild
-│   ├── update_arrow_db.py      # Current-year Arrow rebuild
-│   └── roll_year.py            # January year rollover
+│   └── update_arrow_db.py      # Current-year Arrow rebuild
 ├── apiquery.py                 # Paginated API client
 ├── models.py                   # Pydantic models for API responses
 ├── parsers.py                  # Excel workbook parser (multi-format)
@@ -208,20 +207,19 @@ All registered in `pyproject.toml`:
 | `update-arrow-db` | Current-year Arrow rebuild |
 | `generate-availability` | Generate availability matrices |
 | `update-availability` | Update availability for specific products |
-| `roll-year` | Annual year rollover merge |
 | `ci-pipeline` | Production CI pipeline |
 
 ---
 
 ## Year rollover
 
-On January 1st, run `roll-year` to:
-1. Concatenate current year into archive
-2. Create new year directory
-3. Update `manifest.json`
-4. Remove old year directory
+Automatic, handled by `ci-pipeline`. The current year is the latest year in the data. When a bulletin brings the first rows of a new year, the pipeline:
+1. Moves the earlier years into `archive-{year - 1}/`
+2. Creates the new year directory
+3. Updates `manifest.json`
+4. Removes the superseded directories
 
-Not yet automated in CI — manual step.
+A late or corrected bulletin for an earlier year is merged into the archive. A bulletin with future dates fails the run without writing anything; fix it with a file in `data/overrides/`.
 
 ---
 

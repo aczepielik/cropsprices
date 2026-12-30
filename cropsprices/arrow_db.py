@@ -1,6 +1,8 @@
 import json
 import logging
-from datetime import datetime, timezone
+import re
+import shutil
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -13,6 +15,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PARSED_DIR = Path("data/parsed")
 DEFAULT_OUTPUT_DIR = Path("public/data")
+
+# Columns identifying one observation. Unit is part of it: the same product can
+# be quoted per kg and per bunch on the same day at the same market.
+MERGE_KEYS = ["Date", "Product", "Place", "Origin", "Unit"]
 
 
 def compute_archive_version(output_dir: Path, archive_year: int) -> str:
@@ -339,3 +345,78 @@ def build_manifest(df: pd.DataFrame, archive_files: list[str], current_files: li
         "archiveVersion": archive_version or "none",
     }
     return manifest
+
+
+def merge_rows(existing: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
+    """Add new observations, replacing existing ones with the same key.
+
+    Existing rows that ``new`` does not mention are kept exactly as they are,
+    including rows that share a key with each other.
+    """
+    new = new.drop_duplicates(subset=MERGE_KEYS, keep="last")
+    if existing.empty:
+        return new.reset_index(drop=True)
+
+    replaced = pd.MultiIndex.from_frame(existing[MERGE_KEYS]).isin(
+        pd.MultiIndex.from_frame(new[MERGE_KEYS])
+    )
+    logger.info(f"Merging {len(new)} new rows, replacing {int(replaced.sum())} existing")
+    return pd.concat([existing[~replaced], new], ignore_index=True)
+
+
+def _remove_stale_year_dirs(output_dir: Path, current_year: int, archive_year: int) -> None:
+    """Delete year and archive directories superseded by a year roll."""
+    keep = {str(current_year), f"archive-{archive_year}"}
+    for d in output_dir.iterdir():
+        if d.is_dir() and d.name not in keep and re.fullmatch(r"(archive-)?\d{4}", d.name):
+            logger.info(f"Removing superseded directory {d}")
+            shutil.rmtree(d)
+
+
+def update_database(new_df: pd.DataFrame, output_dir: Path, today: date | None = None) -> int:
+    """Merge new observations into the Arrow database, rolling the year if needed.
+
+    The current year is the latest year present in the data. Earlier years live
+    in ``archive-{current_year - 1}/``, which is rewritten only on a year roll
+    or when new data belongs to an earlier year (a late or corrected bulletin).
+
+    Returns the current year. Raises ValueError, without writing anything, if
+    ``new_df`` contains future dates: a mistyped year would otherwise roll the
+    database over.
+    """
+    today = today or date.today()
+    new_df = new_df.copy()
+    new_df["Date"] = pd.to_datetime(new_df["Date"]).astype("datetime64[ns]")
+    latest = new_df["Date"].max()
+    if latest > pd.Timestamp(today + timedelta(days=1)):
+        raise ValueError(f"New data is dated in the future: {latest.date()}")
+
+    existing = load_all_arrow(output_dir)
+    if not existing.empty:
+        existing = normalize_dataframe(existing)
+        existing["Date"] = pd.to_datetime(existing["Date"]).astype("datetime64[ns]")
+
+    combined = merge_rows(existing, new_df)
+    combined["year"] = combined["Date"].dt.year
+    current_year = int(combined["year"].max())
+    archive_year = current_year - 1
+
+    archive_is_stale = (
+        not (output_dir / f"archive-{archive_year}").exists()
+        or bool((new_df["Date"].dt.year < current_year).any())
+    )
+    if archive_is_stale:
+        write_archive_files(combined, output_dir, current_year, archive_year, clean=True)
+    write_current_year_files(combined, output_dir, current_year)
+    _remove_stale_year_dirs(output_dir, current_year, archive_year)
+
+    manifest = build_manifest(
+        combined,
+        archive_files=[],
+        current_files=[],
+        current_year=current_year,
+        archive_year=archive_year,
+        archive_version=compute_archive_version(output_dir, archive_year),
+    )
+    write_manifest(manifest, output_dir)
+    return current_year

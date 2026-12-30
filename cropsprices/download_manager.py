@@ -27,6 +27,21 @@ ZSRIR_REPORT_ID = 11
 ZSRIR_FILE_LIST_URL = "https://zsrir.minrol.gov.pl/api/ZsrirData/GetReportFileList"
 ZSRIR_DOWNLOAD_URL = "https://zsrir.minrol.gov.pl/api/ZsrirData/DownloadReportFile"
 
+# Filename prefixes of fruit and vegetable bulletins. The report feed has also
+# carried unrelated reports (e.g. pork), so anything else is skipped.
+ZSRIR_FILENAME_PREFIXES = ("owoce i warzywa ", "ow_")
+
+
+def is_produce_bulletin(filename: str) -> bool:
+    """True if the file is a fruit and vegetable XLSX bulletin."""
+    name = filename.lower()
+    if not name.endswith(".xlsx"):
+        return False
+    if not name.startswith(ZSRIR_FILENAME_PREFIXES):
+        logger.warning(f"Skipping unrecognised report file: {filename}")
+        return False
+    return True
+
 
 class DownloadManager:
     def __init__(self, output_dir: str = "data/raw", overrides_dir: str = "data/overrides"):
@@ -140,7 +155,7 @@ class DownloadManager:
         resources = []
         for f in files:
             filename = f.get("filename", "")
-            if not filename.lower().endswith(".xlsx"):
+            if not is_produce_bulletin(filename):
                 continue
             resource = Resource(
                 id=str(f["id"]),
