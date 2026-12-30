@@ -157,3 +157,31 @@ describe('cache versioning', () => {
     expect(calledUrl).not.toContain('2026-09-04');
   });
 });
+
+describe('loadWeekRanges at a year boundary', () => {
+  beforeEach(() => {
+    resetForTesting();
+  });
+
+  it('combines a week that is split between the archive and the current year', async () => {
+    // Week 53 of 2026 holds late December (archive) and early January (current year).
+    mockFetch.mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve(
+            url.includes('/archive-')
+              ? { Bronisze: { '2026': { '52': { min: 4, max: 5 }, '53': { min: 1, max: 3 } } } }
+              : { Bronisze: { '2026': { '53': { min: 2, max: 6 } } } },
+          ),
+      }),
+    );
+
+    const ranges = await loadWeekRanges('Jabłka', 'kg', 'KRAJOWE', 2027, 2026);
+
+    expect(ranges?.Bronisze['2026']).toEqual({
+      '52': { min: 4, max: 5 },
+      '53': { min: 1, max: 6 },
+    });
+  });
+});

@@ -302,3 +302,35 @@ class TestArchiveVersion:
         from cropsprices.arrow_db import compute_archive_version
         version = compute_archive_version(tmp_path, 2099)
         assert version == "none"
+
+
+class TestWeekRangeKeys:
+    """Week ranges are keyed by ISO year, which the frontend looks up."""
+
+    @staticmethod
+    def _group(*rows):
+        return pd.DataFrame(
+            [{"Date": pd.Timestamp(d), "Place": "Bronisze", "price_min": lo, "price_max": hi}
+             for d, lo, hi in rows]
+        )
+
+    def test_late_december_belongs_to_next_years_first_week(self):
+        from cropsprices.arrow_db import compute_week_ranges
+
+        ranges = compute_week_ranges(self._group(
+            ("2024-01-04", 0.5, 1.0),
+            ("2024-12-31", 1.5, 2.0),
+        ))["Bronisze"]
+
+        assert ranges["2024"]["1"] == {"min": 0.5, "max": 1.0}
+        assert ranges["2025"]["1"] == {"min": 1.5, "max": 2.0}
+
+    def test_early_january_belongs_to_previous_years_last_week(self):
+        from cropsprices.arrow_db import compute_week_ranges
+
+        ranges = compute_week_ranges(self._group(
+            ("2026-12-30", 2.0, 3.0),
+            ("2027-01-01", 1.0, 2.5),
+        ))["Bronisze"]
+
+        assert ranges == {"2026": {"53": {"min": 1.0, "max": 3.0}}}

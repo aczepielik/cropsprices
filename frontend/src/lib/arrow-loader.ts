@@ -178,7 +178,8 @@ function weekRangesFilePath(name: string, unit: string, origin: string, year?: n
 /**
  * Load pre-aggregated week ranges for a product (archive + current year).
  *
- * Merges both files into a single WeekRanges object. If a file is missing,
+ * Merges both files into a single WeekRanges object, keyed by ISO year and week.
+ * If a file is missing,
  * that portion is simply skipped (some products don't have data for all years).
  *
  * Returns null if neither file exists (product has no data at all).
@@ -201,7 +202,7 @@ export async function loadWeekRanges(
 
   if (!archiveRes && !currentRes) return null;
 
-  // Merge: current year data overrides archive for overlapping weeks
+  // Merge: the files are split by calendar year, so one ISO week can be in both
   const merged: WeekRanges = {};
   for (const source of [archiveRes, currentRes]) {
     if (!source) continue;
@@ -209,7 +210,12 @@ export async function loadWeekRanges(
       const m = (merged[market] ??= {});
       for (const [year, weeks] of Object.entries(years)) {
         const y = (m[year] ??= {});
-        Object.assign(y, weeks);
+        for (const [week, range] of Object.entries(weeks)) {
+          const seen = y[week];
+          y[week] = seen
+            ? { min: Math.min(seen.min, range.min), max: Math.max(seen.max, range.max) }
+            : range;
+        }
       }
     }
   }

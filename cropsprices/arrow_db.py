@@ -145,6 +145,7 @@ def compute_week_ranges(group: pd.DataFrame) -> dict:
     """Pre-aggregate per-market, per-year, per-week min/max from raw records.
 
     Returns a nested dict: {market: {year: {week: {"min": float, "max": float}}}}.
+    Year and week are both ISO 8601, so 2024-12-31 is week 1 of 2025.
     This is shipped alongside arrow files so the frontend can skip the O(n)
     buildWeekSpreadMap pass at runtime.
     """
@@ -152,9 +153,7 @@ def compute_week_ranges(group: pd.DataFrame) -> dict:
     for _, row in group.iterrows():
         place = row["Place"]
         dt = row["Date"]
-        year = int(dt.year) if hasattr(dt, "year") else int(pd.Timestamp(dt).year)
-        # ISO week number
-        week = int(pd.Timestamp(dt).isocalendar()[1])
+        year, week, _ = pd.Timestamp(dt).isocalendar()
         p_min = float(row["price_min"]) if pd.notna(row["price_min"]) else None
         p_max = float(row["price_max"]) if pd.notna(row["price_max"]) else None
         if p_min is None and p_max is None:
