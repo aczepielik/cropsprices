@@ -66,6 +66,15 @@ class TestBulletinFilter:
         assert [b["id"] for b in ci_pipeline.fetch_latest_bulletins()] == ["5448", "4315"]
 
 
+    def test_ignores_skipped_bulletins(self, monkeypatch):
+        monkeypatch.setattr(ci_pipeline, "_fetch_report_files", lambda: [
+            _file(5448, "owoce i warzywa 50_2026.xlsx"),
+            _file(5484, "owoce i warzywa 51_2026.xlsx"),
+        ])
+
+        assert [b["id"] for b in ci_pipeline.fetch_latest_bulletins()] == ["5448"]
+
+
 class TestYearRollover:
     def test_first_rows_of_a_new_year_roll_the_database(self, db):
         year = update_database(_rows("2027-01-06", 3.0), db, today=date(2027, 1, 14))

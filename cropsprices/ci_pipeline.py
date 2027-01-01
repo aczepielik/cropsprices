@@ -72,6 +72,10 @@ REPORT_FILE_LIST_URL = "https://zsrir.minrol.gov.pl/api/ZsrirData/GetReportFileL
 REPORT_DOWNLOAD_URL = "https://zsrir.minrol.gov.pl/api/ZsrirData/DownloadReportFile"
 # Report ID 11 (fruit) and 12 (vegetable) share identical XLSX files.
 ZSRIR_REPORT_ID = 11
+# Published without usable data, so never processed.
+SKIPPED_BULLETIN_IDS = {
+    5484,  # 51_2026: abridged edition with no wholesale prices
+}
 
 
 def _retry_session() -> requests.Session:
@@ -123,6 +127,7 @@ def fetch_latest_bulletins() -> list[dict]:
     bulletins = [
         _bulletin_from_file(f) for f in files
         if is_produce_bulletin(f.get("filename", ""))
+        and f["id"] not in SKIPPED_BULLETIN_IDS
     ]
     bulletins.sort(key=lambda b: int(b["id"]), reverse=True)
     return bulletins
